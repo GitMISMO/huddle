@@ -94,9 +94,20 @@ call from the page for 5 minutes, or until the reset time it gives (`resetAt`/`r
 header; anything over 65 minutes is treated as 5). A save that hits it stays in `DB.pending` and the browser, the top
 bar says "Kept here; saves at …" (a quiet line, not an error), and the same save goes when the pause ends: never taken
 back, never counted as a failed try. On `poll.html` an answer that hits it stays on the page with a line saying it will
-send by itself, and goes when the pause ends (leaving the page asks first). System Health shows the pause. The checks
+send by itself, and goes when the pause ends (leaving the page asks first). System Health shows the pause as a Warning. The checks
 force a 429 on both pages (`?force429=1` makes the preview answer page do it once). Huddle has no GitHub jobs that use a
 MISMOGH key (its only workflow, checks.yml, publishes with GitHub's own Pages token).
+
+## Background Problems Go on System Health, Never in a Pop-Up (CN-120)
+
+Jonna's rule (Nov 30, 2026): staff never get a pop-up, banner, toast or alert about a problem in the background. Anything
+the person didn't just do (answering through links not switched on, answers that can't be read, the relay or GitHub's
+hourly limit) shows only on **System Health**, as a **Problem** or **Warning** line with what's wrong, since when (first
+seen by this page, `since()` in `huddle.js`) and what fixes it. Messages about the person's own action stay (their save is
+kept and will go, the page is busy and will open by itself, their own answer will send by itself) but are worded calmly
+and never name the relay, GitHub, a flow, a job or a feed. Huddle has no System Health count or badge in the left rail; if
+one is ever added it shows only for Jonna. Huddle has no Power Automate flows, feeds or GitHub jobs of its own to watch
+(the organizer email is the relay's mail flow, which the Failure Watcher covers).
 
 ## Relay Routes (relay request 12)
 

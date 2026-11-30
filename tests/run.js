@@ -268,6 +268,12 @@ async function backJs() {
     await p.click('#mp-pane .btn:has-text("Archive")'); await p.waitForTimeout(1500);
     const st = await p.textContent('#savestate');
     expect(/Kept here; saves at/.test(st), 'no quiet "kept, saves at" line after the 429: ' + st);
+    expect(!/github|relay|limit/i.test(st), 'the save line names a background system (CN-120): ' + st);
+    expect(!(await p.locator('#app .notice, #app .mp-flag, .toast:not([hidden])').filter({ hasText: /github|relay|hourly|perry/i }).count()), 'a pop-up or banner about a background problem is on the page (CN-120)');
+    await p.click('[data-hq="health"]'); await p.waitForTimeout(300);
+    const hl = await p.textContent('#app');
+    expect(/Warning\./.test(hl) && /What fixes it/.test(hl) && /Since /.test(hl), 'System Health does not show the pause as a Warning with since when and what fixes it: ' + hl.slice(0, 400));
+    await p.click('[data-hq="mine"]'); await p.waitForTimeout(300);
     const kept = await p.evaluate(() => JSON.parse(localStorage.getItem('tools:huddle:unsaved:tester@mismo.org') || 'null'));
     expect(kept && kept.live1abcde && kept.live1abcde.archived === true, 'the change was not kept in the browser after the 429');
     const hitAt = Date.now();

@@ -20,7 +20,7 @@ stand-in sign-in and relay inside the test browser, so it too reads and saves no
 | Incomplete link | The plain message when a link is cut short |
 | Search | The rail search finds polls and people |
 | Back button | The browser's Back goes to the last page (Help too), Forward goes again, an open poll panel closes first, and closing it with X leaves no extra step. Serves `/assets/back.js` from the live copy (or `MISMO_BACK=<file>`) |
-| GitHub's hourly limit (staff page) | A save that gets a 429 is kept in the browser with a quiet "Kept here; saves at …" line, nothing is read during the pause, and the same save goes after it (CN-117) |
+| GitHub's hourly limit (staff page) | A save that gets a 429 is kept in the browser with a quiet "Kept here; saves at …" line that never names GitHub, nothing pops up, System Health shows the pause as a Warning with since when and what fixes it (CN-120), nothing is read during the pause, and the same save goes after it (CN-117) |
 | GitHub's hourly limit (answer page) | An answer that gets a 429 stays on the page and is sent by itself after the pause |
 
 To run them on your own machine: `npm install`, `npx playwright install chromium`, `npm test`.

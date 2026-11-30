@@ -192,7 +192,10 @@ function noAccess(e) { if (e && (e.code === 'NO_ACCESS') && RS()) RS().signIn({ 
 /* ---------------- the polls: read, keep, save ---------------- */
 var DB = { docs: {}, sha: null, loaded: false, pending: {}, at: 0, error: '' };
 var VOTES = { docs: {}, loaded: false, at: 0, off: false, error: '' };
-var HEALTH = { ready: null, readyAt: 0, lastSave: 0, lastSaveError: '' };
+var HEALTH = { ready: null, readyAt: 0, lastSave: 0, lastSaveError: '', since: {} };
+/* CN-120: background problems are shown only on System Health, each with what's wrong, since when and what fixes it.
+   since(key, on) remembers when this page first saw a problem and forgets it once it clears. */
+function since(key, on) { if (on) { if (!HEALTH.since[key]) HEALTH.since[key] = Date.now(); return HEALTH.since[key]; } delete HEALTH.since[key]; return 0; }
 function polls() { var d = Object.assign({}, DB.docs, DB.pending); return Object.keys(d).map(function (k) { return d[k]; }).filter(Boolean); }
 function getPoll(id) { return (id in DB.pending ? DB.pending[id] : DB.docs[id]) || null; }
 function isMine(p) { return String(p.owner || '').toLowerCase() === me().email; }
@@ -243,7 +246,7 @@ var saveT, chain = Promise.resolve(), tries = 0, limitT;
 function hm(t) { return new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }); }
 function waitOutLimit() {
   if (!paused()) pauseFor(null);
-  saveState('Kept here; saves at ' + hm(PAUSE.until) + ' (GitHub’s hourly limit)');
+  saveState('Kept here; saves at ' + hm(PAUSE.until));
   clearTimeout(limitT); limitT = setTimeout(schedule, Math.max(1000, PAUSE.until - Date.now() + 2000 + Math.floor(Math.random() * 8000)));
 }
 function schedule() { clearTimeout(saveT); saveT = setTimeout(flush, 300); }
@@ -390,7 +393,7 @@ function renderList(app, all) {
     var b = el('button', '', x[1]); b.type = 'button'; b.setAttribute('aria-pressed', String(f === x[0])); b.onclick = function () { STATE.filter = x[0]; render(); }; seg.appendChild(b);
   });
   bar.appendChild(seg);
-  if (VOTES.off) bar.appendChild(el('span', 'mp-flag', 'Answering through links starts once Perry deploys his relay update. Until then, add answers by hand.'));
+  /* CN-120: nothing about background systems on the pages people work in; the links switch is on System Health */
   app.appendChild(bar);
 
   var shown = list.filter(function (p) {
@@ -566,7 +569,7 @@ function renderPane() {
     if (edit) acts.appendChild(btn('Pick a Different Time', ICON.undo, 'ghost', function () { var q = clone(p); q.status = 'closed'; q.chosen = null; put(q, 'Took the chosen time off'); }));
     next.appendChild(acts);
   } else {
-    var nm = !tl.people.length ? (VOTES.off ? 'Answers through links start once Perry deploys his relay update; until then, type answers in by hand.' : 'Send the poll: copy the link or email it from Outlook. You’ll get an email each time someone answers.')
+    var nm = !tl.people.length ? (VOTES.off ? 'Answering through the poll link isn’t open yet. When people reply by email, add their answers with Add an Answer by Hand.' : 'Send the poll: copy the link or email it from Outlook. You’ll get an email each time someone answers.')
       : s === 'closed' ? 'The poll is closed to new answers. Pick a time below, or reopen it.'
       : wait.length ? 'Waiting on ' + plural(wait.length, 'person', 'people') + ': ' + esc(wait.map(function (i) { return i.name || i.email; }).slice(0, 4).join(', ')) + (wait.length > 4 ? '…' : '') + '. When you’re ready, pick a time below.'
       : 'Everyone you invited has answered. Pick a time below.';
@@ -1167,15 +1170,21 @@ function datePicker(input, onPick) {
 /* ---------------- System Health ---------------- */
 function renderHealth(app) {
   app.appendChild(el('div', 'pagehead', '<div class="grow"><h1>System Health</h1></div>'));
-  function row(name, ok, what, where) { return '<tr><td><span class="hdot' + (ok === true ? '' : ok === false ? ' warn' : ' unk') + '"></span> <b>' + esc(name) + '</b></td><td>' + what + '</td><td class="muted">' + where + '</td></tr>'; }
+  /* ok: true = working, false = Problem, 'warn' = Warning, null = not known yet. key, fix: since when and what fixes it */
+  function row(name, ok, what, where, key, fix) {
+    var bad = ok === false || ok === 'warn', t = key ? since(key, bad) : 0;
+    var lead = ok === false ? '<b>Problem.</b> ' : ok === 'warn' ? '<b>Warning.</b> ' : '';
+    var tail = bad ? (t ? ' <span class="muted">Since ' + esc(hm(t)) + (Date.now() - t > 864e5 ? ', ' + esc(new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })) : '') + ' (first seen by this page).</span>' : '') + (fix ? ' <b>What fixes it:</b> ' + fix : '') : '';
+    return '<tr><td><span class="hdot' + (ok === true ? '' : ok === false ? ' down' : ok === 'warn' ? ' warn' : ' unk') + '"></span> <b>' + esc(name) + '</b></td><td>' + lead + what + tail + '</td><td class="muted">' + where + '</td></tr>';
+  }
   var mineN = polls().filter(isMine).length, allN = polls().length;
   var t = el('section', 'panel');
   t.innerHTML = '<div class="panel-h"><h2>Connections</h2><div class="acts"></div></div><div class="gridwrap"><table class="guests"><thead><tr><th>What</th><th>Status</th><th>Where</th></tr></thead><tbody>' +
-    row('Saving polls', DB.error ? false : HEALTH.lastSaveError ? false : true, DB.error ? 'Couldn’t read polls: ' + esc(DB.error) : HEALTH.lastSaveError ? 'Last save failed: ' + esc(HEALTH.lastSaveError) : 'Working. ' + plural(allN, 'poll') + ' loaded ' + esc(whenAgo(DB.at || Date.now())) + (HEALTH.lastSave ? '; last saved ' + esc(whenAgo(HEALTH.lastSave)) : '') + '.', 'Save relay, project <span class="kbd">huddle</span> → GitMISMO/huddle-data, data/polls.json') +
-    row('Answers through links', HEALTH.ready === null ? null : HEALTH.ready, HEALTH.ready ? 'Switched on. People can open poll links and answer.' : HEALTH.ready === false ? 'Not live yet. It starts as soon as Perry deploys relay request 12 (the setting in projects.json is already on). Until then, type answers in by hand.' : 'Checking…', 'Relay routes /group-poll/view and /group-poll/answer → votes/votes.json') +
-    row('Reading answers', VOTES.error ? false : VOTES.off ? null : true, VOTES.error ? 'Couldn’t read answers: ' + esc(VOTES.error) : VOTES.off ? 'Waiting on the same switch as above.' : 'Working. Checked ' + esc(whenAgo(VOTES.at || Date.now())) + '; checked every 2 minutes while this page is showing (3 when you haven’t used it for a while), never while it’s in a background tab.', 'Relay route /group-poll/votes (signed in; only your own polls)') +
+    row('Saving polls', DB.error ? false : HEALTH.lastSaveError ? false : true, DB.error ? 'Couldn’t read polls: ' + esc(DB.error) : HEALTH.lastSaveError ? 'Last save failed: ' + esc(HEALTH.lastSaveError) : 'Working. ' + plural(allN, 'poll') + ' loaded ' + esc(whenAgo(DB.at || Date.now())) + (HEALTH.lastSave ? '; last saved ' + esc(whenAgo(HEALTH.lastSave)) : '') + '.', 'Save relay, project <span class="kbd">huddle</span> → GitMISMO/huddle-data, data/polls.json', 'save', 'Changes are kept in this browser and tried again by themselves. If it keeps failing, Jonna checks the save relay with Perry.') +
+    row('Answers through links', HEALTH.ready === null ? null : HEALTH.ready ? true : 'warn', HEALTH.ready ? 'Switched on. People can open poll links and answer.' : HEALTH.ready === false ? 'Not live yet: the relay’s answer routes aren’t answering (the setting in projects.json is already on). People who open a link are asked to reply by email; organizers type their answers in by hand.' : 'Checking…', 'Relay routes /group-poll/view and /group-poll/answer → votes/votes.json', 'links', 'Perry deploys relay request 12 (in this repository’s _internal/relay-request-12).') +
+    row('Reading answers', VOTES.error ? false : VOTES.off ? null : true, VOTES.error ? 'Couldn’t read answers: ' + esc(VOTES.error) : VOTES.off ? 'Waiting on the same switch as above.' : 'Working. Checked ' + esc(whenAgo(VOTES.at || Date.now())) + '; checked every 2 minutes while this page is showing (3 when you haven’t used it for a while), never while it’s in a background tab.', 'Relay route /group-poll/votes (signed in; only your own polls)', 'votes', 'Huddle tries again every few minutes by itself. If it lasts, Jonna checks the save relay with Perry.') +
     row('Email when someone answers', HEALTH.ready ? true : null, 'Sent by the relay to the poll’s organizer through the platform’s Power Automate mail flow, unless the organizer turned it off on that poll. Never sent to the people answering.', 'Relay → Power Automate mail flow (MAIL_FLOW_URL)') +
-    row('GitHub’s hourly limit', paused() ? null : true, paused() ? 'MISMO’s apps reached GitHub’s hourly allowance. Huddle is pausing its reads until about ' + esc(hm(PAUSE.until)) + '; any change you make is kept here and saves then.' : 'Fine. Huddle reads answers every 2 to 3 minutes and your polls every 15, and waits out the limit if it’s ever reached.', 'Shared by every app on the save relay (5,000 GitHub calls an hour)') +
+    row('GitHub’s hourly limit', paused() ? 'warn' : true, paused() ? 'MISMO’s apps reached GitHub’s hourly allowance. Huddle is pausing its reads until about ' + esc(hm(PAUSE.until)) + '; any change you make is kept here and saves then.' : 'Fine. Huddle reads answers every 2 to 3 minutes and your polls every 15, and waits out the limit if it’s ever reached.', 'Shared by every app on the save relay (5,000 GitHub calls an hour)', 'limit', 'Nothing to do: it clears by itself when GitHub’s hour resets. If it happens often, Jonna looks at which app is reading too much.') +
     '</tbody></table></div>';
   $('.acts', t).appendChild(btn('Check Again', '', 'ghost sm', function () { Promise.all([checkReady(), loadPolls().catch(function () {}), loadVotes()]).then(render); }));
   app.appendChild(t);
@@ -1214,7 +1223,7 @@ function renderHelp(app) {
   '<tr><td>Team HQ</td><td>A dashboard tile (Add a Tile) reads this page’s name, description, the boxes on My Polls and the At a Glance line. Team HQ only reads.</td></tr>' +
   '<tr><td>Connections Map</td><td>Every hand-off above is written down in the MISMO Connections Map.</td></tr>' +
   '</tbody></table>' +
-  '<h2>If Something’s Wrong</h2><p><b>System Health</b> shows whether saving, answering through links and reading answers are working, and when they last ran. If a change hasn’t saved, it’s kept in your browser and tried again; the top bar says so. All MISMO apps share one GitHub allowance (5,000 calls an hour); if it’s ever used up, Huddle pauses its reads for a few minutes and the top bar says when your change will save. It is never lost or undone.</p><p>Questions: Jonna Critchley.</p>' +
+  '<h2>If Something’s Wrong</h2><p><b>System Health</b> shows whether saving, answering through links and reading answers are working, and when they last ran. Problems in the background (answering through links not switched on, answers that can’t be read, MISMO’s shared GitHub allowance used up) appear only there, as a Problem or Warning with since when and what fixes it, never as a pop-up on the pages you work in. If your own change hasn’t saved, it’s kept in your browser and tried again; the top bar says so, and if Huddle is busy for a few minutes it says when your change will save. It is never lost or undone.</p><p>Questions: Jonna Critchley.</p>' +
   '<h2>For Whoever Maintains Huddle</h2><p>The developer guide is DEVELOPING.md in the GitMISMO/huddle repository: files, data shapes, relay routes, building, the sixteen automatic checks and publishing (GitHub publishes the site only after every check passes).</p>' +
   '<p class="muted small">Version ' + esc(BUILD) + '</p></div>';
   app.appendChild(h);
@@ -1276,8 +1285,8 @@ function boot() {
   rs.requireAccess(PROJECT, { toolName: TOOL }).then(function first() {
     return Promise.all([loadPolls(), loadVotes(), checkReady()]).then(start, function (e) {
       $('#app').innerHTML = '';
-      if (isRateLimit(e)) {   /* GitHub's hourly limit: say so quietly and open by itself when the pause ends */
-        $('#app').appendChild(el('div', 'notice', 'MISMO’s apps have used GitHub’s hourly allowance for a moment. Huddle will open by itself at about ' + esc(hm(PAUSE.until)) + '; nothing is lost.'));
+      if (isRateLimit(e)) {   /* GitHub's hourly limit: a calm line (CN-120: never naming GitHub or the relay) and open by itself when the pause ends */
+        $('#app').appendChild(el('div', 'notice', 'Huddle is busy for a few minutes and will open by itself at about ' + esc(hm(PAUSE.until)) + '. Nothing is lost.'));
         setTimeout(first, Math.max(1000, PAUSE.until - Date.now() + 2000 + Math.floor(Math.random() * 8000)));
         return;
       }
