@@ -77,6 +77,27 @@ shows them once the poll is gone; GitHub's history of `huddle-data` still holds 
 Codes are random (18 bytes, base64url), made in the organizer's browser (the voter's by the relay), and sit after the
 `#`, so they are never sent to a server in an address, never logged and never passed on as a referrer.
 
+## How Often It Reads, and GitHub's Hourly Limit (CN-014, CN-117)
+
+Every app on the save relay shares one GitHub account and its 5,000 calls an hour (on Nov 23, 2026 it ran out and every
+app's saves failed until the hour reset). So the staff page reads only what it needs (`tick` in `huddle.js`):
+
+| What | How often |
+| --- | --- |
+| Answers (`/group-poll/votes`, the busy file) | Every 2 minutes while the tab is showing; every 3 when nobody has touched the page for 5 minutes |
+| Polls (`/data/polls`) | Every 15 minutes (only the organizer changes their own polls, and every save reads the file fresh) |
+| A hidden tab (`document.hidden`) | Nothing; one catch-up read of whatever is due when it shows again |
+| `poll.html` | Once when it opens; it never re-reads on a timer |
+
+A rate-limit answer (HTTP 429, error `RATE_LIMITED`, or a message containing "rate limit exceeded") pauses every relay
+call from the page for 5 minutes, or until the reset time it gives (`resetAt`/`reset`/`retryAfter` or a `Retry-After`
+header; anything over 65 minutes is treated as 5). A save that hits it stays in `DB.pending` and the browser, the top
+bar says "Kept here; saves at …" (a quiet line, not an error), and the same save goes when the pause ends: never taken
+back, never counted as a failed try. On `poll.html` an answer that hits it stays on the page with a line saying it will
+send by itself, and goes when the pause ends (leaving the page asks first). System Health shows the pause. The checks
+force a 429 on both pages (`?force429=1` makes the preview answer page do it once). Huddle has no GitHub jobs that use a
+MISMOGH key (its only workflow, checks.yml, publishes with GitHub's own Pages token).
+
 ## Relay Routes (relay request 12)
 
 | Route | Sign-in | What it does |
@@ -114,7 +135,7 @@ facilitators are added by name. The tool is listed in `GitMISMO.github.io/assets
 
 1. Change the sources (`index.src.html`, `poll.src.html`, `huddle.js`, `huddle.css`, `rail.js`).
 2. `python3 build.py`.
-3. `npm test` (fourteen checks; `tests/README.md`).
+3. `npm test` (sixteen checks; `tests/README.md`).
 4. Add a line to `CHANGELOG.md`.
 5. Upload to `main`. GitHub runs **Huddle Checks and Publish**: if every check passes it publishes the site; if one fails
    the site stays on the version before. Emergency only: Actions > Huddle Checks and Publish > Run workflow > Skip the checks.

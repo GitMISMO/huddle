@@ -2,6 +2,7 @@
 
 Newest first.
 
+- 2026-11-29: Saves wait out GitHub's hourly limit instead of failing. Huddle checks for new answers every 2 minutes (3 when the page isn't being used, never in a background tab) and re-reads polls every 15, so all MISMO apps stay under GitHub's shared limit.
 - 2026-11-26: Masthead matches the other MISMO tools.
 - 2026-11-25: The browser's Back button goes to the last page you were on and closes an open poll or box first; it never undoes a change.
 - 2026-11-25: Browser tab icon now matches mismo.org.

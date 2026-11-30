@@ -152,16 +152,38 @@ function canEdit() { return PREVIEW || !!(RS() && RS().canEdit(PROJECT)); }
 
 /* ---------------- talking to the relay ---------------- */
 function err(code, msg, status) { var e = new Error(msg || code); e.code = code; e.status = status || 0; return e; }
+/* GitHub's hourly limit (CN-014, CN-117). Every app shares the relay's one GitHub account and its 5,000 calls an hour.
+   A rate-limit answer (HTTP 429, RATE_LIMITED, or GitHub's "rate limit exceeded") pauses every read from this page for
+   5 minutes, or until the reset time the answer gives; a save that hits it stays in DB.pending (and the browser) and
+   goes again when the pause ends. Nothing is ever taken back. */
+var PAUSE = { until: 0, hits: 0 };
+function isRateLimit(e) { return !!e && (e.status === 429 || e.code === 'RATE_LIMITED' || /rate limit exceeded/i.test(String(e.message || '') + ' ' + String(e.body && e.body.message || ''))); }
+function resetFrom(b, r) {
+  var v = b && (b.resetAt || b.reset || b.resetTime), ra = b && (b.retryAfter != null ? b.retryAfter : null), t = 0;
+  if (v) { t = typeof v === 'number' ? (v < 1e12 ? v * 1000 : v) : Date.parse(v); }
+  if (!t && ra != null && !isNaN(+ra)) t = Date.now() + (+ra) * 1000;
+  if (!t && r && r.headers) { var h = r.headers.get('Retry-After'); if (h && !isNaN(+h)) t = Date.now() + (+h) * 1000; else if (h) t = Date.parse(h); }
+  return isFinite(t) && t > 0 ? t : 0;
+}
+function pauseFor(e) {
+  var now = Date.now(), t = (e && e.resetAt) || 0;
+  if (!(t > now + 1000) || t > now + 65 * 60000) t = now + 5 * 60000;   /* 5 minutes unless it gives a sensible reset time */
+  PAUSE.until = Math.max(PAUSE.until, t); PAUSE.hits++;
+}
+function paused() { return PAUSE.until > Date.now(); }
 function call(path, method, body) {
   var headers = {}, tok = RS() && RS().token();
   if (!tok) return Promise.reject(err('SIGNED_OUT', 'Your sign-in has ended.', 401));
+  if (paused()) return Promise.reject(Object.assign(err('RATE_LIMITED', 'Waiting out GitHub’s hourly limit.', 429), { resetAt: PAUSE.until, local: true }));
   headers.Authorization = 'Bearer ' + tok;
   if (body) headers['Content-Type'] = 'application/json';
   return fetch(RELAY_URL + '/' + PROJECT + path, { method: method, cache: 'no-store', headers: headers, body: body ? JSON.stringify(body) : undefined })
     .then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (b) {
         if (r.ok) return b;
-        var e = err((b && b.error) || ('HTTP_' + r.status), b && b.message, r.status); e.body = b; throw e;
+        var e = err((b && b.error) || ('HTTP_' + r.status), b && b.message, r.status); e.body = b;
+        if (isRateLimit(e)) { e.resetAt = resetFrom(b, r); pauseFor(e); }
+        throw e;
       });
     }, function () { throw err('OFFLINE', 'Could not reach resources.mismo.org', 0); });
 }
@@ -182,7 +204,7 @@ function loadPolls() {
     DB.docs = (b && b.data && b.data.docs) || {}; DB.sha = (b && b.sha) || null; DB.loaded = true; DB.at = Date.now(); DB.error = '';
     restoreUnsaved();
     return before !== JSON.stringify(DB.docs);
-  }, function (e) { DB.error = e.code || e.message; noAccess(e); throw e; });
+  }, function (e) { if (!isRateLimit(e)) DB.error = e.code || e.message; noAccess(e); throw e; });
 }
 function loadVotes() {
   if (PREVIEW) { VOTES.loaded = true; VOTES.at = Date.now(); return Promise.resolve(false); }
@@ -192,6 +214,7 @@ function loadVotes() {
     return before !== JSON.stringify(VOTES.docs);
   }, function (e) {
     VOTES.loaded = true;
+    if (isRateLimit(e)) return false;   /* GitHub's hourly limit: keep what's shown and read again after the pause */
     /* the relay hasn't switched the links on yet: answers can still be typed in by hand */
     if (e.status === 404) { VOTES.off = true; return false; }
     VOTES.error = e.code || e.message; return false;
@@ -216,11 +239,18 @@ function put(p, why) {
   if (PREVIEW) { DB.docs[p.id] = clone(p); delete DB.pending[p.id]; saveState('Preview · nothing is saved'); render(); return; }
   saveState('Saving…'); schedule();
 }
-var saveT, chain = Promise.resolve(), tries = 0;
+var saveT, chain = Promise.resolve(), tries = 0, limitT;
+function hm(t) { return new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }); }
+function waitOutLimit() {
+  if (!paused()) pauseFor(null);
+  saveState('Kept here; saves at ' + hm(PAUSE.until) + ' (GitHub’s hourly limit)');
+  clearTimeout(limitT); limitT = setTimeout(schedule, Math.max(1000, PAUSE.until - Date.now() + 2000 + Math.floor(Math.random() * 8000)));
+}
 function schedule() { clearTimeout(saveT); saveT = setTimeout(flush, 300); }
 function flush() {
   chain = chain.then(function () {
     var ids = Object.keys(DB.pending); if (!ids.length) return;
+    if (paused()) { waitOutLimit(); return; }
     var sending = clone(DB.pending);
     if (!(RS() && RS().token())) {
       /* the four-hour session ran out: sign in again, then send the same save */
@@ -232,13 +262,14 @@ function flush() {
       Object.keys(sending).forEach(function (id) { if (sending[id] === null) delete docs[id]; else docs[id] = sending[id]; });   /* null = deleted for good */
       return call('/data/polls', 'PUT', { content: { docs: docs }, sha: (b && b.sha) || null });
     }).then(function (res) {
-      DB.docs = (res && res.data && res.data.docs) || DB.docs; DB.sha = (res && res.sha) || DB.sha;
+      DB.docs = (res && res.data && res.data.docs) || DB.docs; DB.sha = (res && res.sha) || DB.sha; DB.at = Date.now(); READ.polls = Date.now();
       Object.keys(sending).forEach(function (id) { if (JSON.stringify(DB.pending[id]) === JSON.stringify(sending[id])) delete DB.pending[id]; });
       keepUnsaved(); tries = 0; HEALTH.lastSave = Date.now(); HEALTH.lastSaveError = '';
       saveState(Object.keys(DB.pending).length ? 'Saving…' : 'Saved'); setTimeout(function () { if ($('#savestate') && $('#savestate').textContent === 'Saved') saveState(''); }, 2500);
       if (Object.keys(DB.pending).length) schedule();
       render();
     }, function (e) {
+      if (isRateLimit(e)) { waitOutLimit(); return; }   /* kept, never taken back: it goes again when the pause ends */
       HEALTH.lastSaveError = e.code || e.message;
       if (e.code === 'VIEW_ONLY') { saveState('Not saved: your access is view only', true); DB.pending = {}; keepUnsaved(); render(); return; }
       if (e.code === 'TOKEN_EXPIRED' || e.code === 'SIGNED_OUT' || e.status === 401) { return RS().signIn({ reason: 'expired' }).then(function () { schedule(); }, function () { saveState('Not saved: sign in to finish saving', true); }); }
@@ -1142,8 +1173,9 @@ function renderHealth(app) {
   t.innerHTML = '<div class="panel-h"><h2>Connections</h2><div class="acts"></div></div><div class="gridwrap"><table class="guests"><thead><tr><th>What</th><th>Status</th><th>Where</th></tr></thead><tbody>' +
     row('Saving polls', DB.error ? false : HEALTH.lastSaveError ? false : true, DB.error ? 'Couldn’t read polls: ' + esc(DB.error) : HEALTH.lastSaveError ? 'Last save failed: ' + esc(HEALTH.lastSaveError) : 'Working. ' + plural(allN, 'poll') + ' loaded ' + esc(whenAgo(DB.at || Date.now())) + (HEALTH.lastSave ? '; last saved ' + esc(whenAgo(HEALTH.lastSave)) : '') + '.', 'Save relay, project <span class="kbd">huddle</span> → GitMISMO/huddle-data, data/polls.json') +
     row('Answers through links', HEALTH.ready === null ? null : HEALTH.ready, HEALTH.ready ? 'Switched on. People can open poll links and answer.' : HEALTH.ready === false ? 'Not live yet. It starts as soon as Perry deploys relay request 12 (the setting in projects.json is already on). Until then, type answers in by hand.' : 'Checking…', 'Relay routes /group-poll/view and /group-poll/answer → votes/votes.json') +
-    row('Reading answers', VOTES.error ? false : VOTES.off ? null : true, VOTES.error ? 'Couldn’t read answers: ' + esc(VOTES.error) : VOTES.off ? 'Waiting on the same switch as above.' : 'Working. Checked ' + esc(whenAgo(VOTES.at || Date.now())) + ' and every minute while this page is open.', 'Relay route /group-poll/votes (signed in; only your own polls)') +
+    row('Reading answers', VOTES.error ? false : VOTES.off ? null : true, VOTES.error ? 'Couldn’t read answers: ' + esc(VOTES.error) : VOTES.off ? 'Waiting on the same switch as above.' : 'Working. Checked ' + esc(whenAgo(VOTES.at || Date.now())) + '; checked every 2 minutes while this page is showing (3 when you haven’t used it for a while), never while it’s in a background tab.', 'Relay route /group-poll/votes (signed in; only your own polls)') +
     row('Email when someone answers', HEALTH.ready ? true : null, 'Sent by the relay to the poll’s organizer through the platform’s Power Automate mail flow, unless the organizer turned it off on that poll. Never sent to the people answering.', 'Relay → Power Automate mail flow (MAIL_FLOW_URL)') +
+    row('GitHub’s hourly limit', paused() ? null : true, paused() ? 'MISMO’s apps reached GitHub’s hourly allowance. Huddle is pausing its reads until about ' + esc(hm(PAUSE.until)) + '; any change you make is kept here and saves then.' : 'Fine. Huddle reads answers every 2 to 3 minutes and your polls every 15, and waits out the limit if it’s ever reached.', 'Shared by every app on the save relay (5,000 GitHub calls an hour)') +
     '</tbody></table></div>';
   $('.acts', t).appendChild(btn('Check Again', '', 'ghost sm', function () { Promise.all([checkReady(), loadPolls().catch(function () {}), loadVotes()]).then(render); }));
   app.appendChild(t);
@@ -1162,7 +1194,7 @@ function renderHelp(app) {
   '<h2>Send It</h2><p><b>Copy Poll Link</b> copies the link to paste anywhere: an email, a Teams chat, a calendar note. <b>Email the Poll</b> opens a ready-to-send email in Outlook with the link and everyone you invited; check it and press Send (Open in My Email App does the same in your own email program). Under People Invited, each person also has a <b>personal link</b> with their name and email filled in, and an <b>Email</b> button for just them. People don’t need an account.</p>' +
   '<h2>What People See When They Answer</h2><p>The poll’s title, description, location and length, and the times in <b>their own time zone</b> (they can switch it). For each time they tap Yes, If Need Be or No; anything left unmarked counts as No, as in Doodle. Unless the poll is hidden, they see other people’s names and answers, never anyone’s email address. They can add a comment. After sending, they get their own link to change their answers later, and their browser remembers it. Once you pick a time, anyone who opens the poll sees the chosen time.</p>' +
   '<h2>See Who Can Make It</h2><p>Open a poll from My Polls. The grid shows each person’s answers: a check for yes, a check in brackets for if need be, a cross for no. The bottom row counts the yeses (if-need-be in brackets), and a star marks the time most people can make. Show Times In changes the time zone the grid is shown in. Answers that arrived since you last looked are tagged New. Someone replied by email or phone instead? Use <b>Add an Answer by Hand</b>. Need to take someone off? <b>Remove</b> sets their answers aside; Show Removed Answers lets you bring them back.</p>' +
-  '<h2>Knowing When Someone Answers</h2><p>You get an email each time someone answers your poll, with how many times work for them, their comment and who you’re still waiting on (turn it off in the poll’s settings). Huddle also checks every minute while it’s open, pops up a note when an answer comes in, moves that poll to the top of My Polls and counts it under Polls With New Answers. Latest Answers, on the right, lists the newest answers across your polls.</p>' +
+  '<h2>Knowing When Someone Answers</h2><p>You get an email each time someone answers your poll, with how many times work for them, their comment and who you’re still waiting on (turn it off in the poll’s settings). Huddle also checks for new answers every 2 minutes while it’s showing (every 3 if you haven’t used it for a while, and not at all in a background tab; it catches up when you come back), pops up a note when an answer comes in, moves that poll to the top of My Polls and counts it under Polls With New Answers. Latest Answers, on the right, lists the newest answers across your polls.</p>' +
   '<h2>Remind People</h2><p>If you added people under People Invited, <b>Remind Those Waiting</b> opens an Outlook email to just the people who haven’t answered. Huddle knows someone has answered when they used their personal link or answered with the same email address.</p>' +
   '<h2>Pick the Time and Send the Invite</h2><p>Press <b>Pick</b> under the time you want and confirm. The poll closes and anyone who opens it sees the chosen time. Then press <b>Create Outlook Invite</b>: Outlook on the web opens a new meeting with the title, time, location and everyone who answered or was invited already on it. Add your Zoom link and press Send. On classic Outlook, use <b>Download Invite (.ics)</b> and open the file instead. <b>Email Everyone the Time</b> is optional. Changed your mind? <b>Pick a Different Time</b>. Coming Up, on the right, shows scheduled meetings and flags any whose invite hasn’t been sent.</p>' +
   '<h2>Settings</h2><ul><li><b>Allow “If Need Be” Answers</b>: a third answer, for times that would work if they have to.</li><li><b>Hide Answers From Each Other</b>: only you see who answered what. People still see which times are full.</li><li><b>One Choice per Person</b> and <b>Limit People per Time</b>: for sign-ups, like booking office-hours slots; a full time can’t be picked by anyone else.</li><li><b>Ask for Email Address</b>: required, optional or not asked. Emails let the invite go to everyone who answered.</li><li><b>Allow Comments</b>: people can leave you a note.</li><li><b>Close Automatically</b>: no new answers after the end of that day.</li><li><b>Email Me When Someone Answers</b>: on unless you turn it off.</li></ul><p>Change settings, times or people any time with <b>Edit Poll</b>. Taking a time off that people already answered asks first, because their answers to it go too.</p>' +
@@ -1182,8 +1214,8 @@ function renderHelp(app) {
   '<tr><td>Team HQ</td><td>A dashboard tile (Add a Tile) reads this page’s name, description, the boxes on My Polls and the At a Glance line. Team HQ only reads.</td></tr>' +
   '<tr><td>Connections Map</td><td>Every hand-off above is written down in the MISMO Connections Map.</td></tr>' +
   '</tbody></table>' +
-  '<h2>If Something’s Wrong</h2><p><b>System Health</b> shows whether saving, answering through links and reading answers are working, and when they last ran. If a change hasn’t saved, it’s kept in your browser and tried again; the top bar says so. Questions: Jonna Critchley.</p>' +
-  '<h2>For Whoever Maintains Huddle</h2><p>The developer guide is DEVELOPING.md in the GitMISMO/huddle repository: files, data shapes, relay routes, building, the thirteen automatic checks and publishing (GitHub publishes the site only after every check passes).</p>' +
+  '<h2>If Something’s Wrong</h2><p><b>System Health</b> shows whether saving, answering through links and reading answers are working, and when they last ran. If a change hasn’t saved, it’s kept in your browser and tried again; the top bar says so. All MISMO apps share one GitHub allowance (5,000 calls an hour); if it’s ever used up, Huddle pauses its reads for a few minutes and the top bar says when your change will save. It is never lost or undone.</p><p>Questions: Jonna Critchley.</p>' +
+  '<h2>For Whoever Maintains Huddle</h2><p>The developer guide is DEVELOPING.md in the GitMISMO/huddle repository: files, data shapes, relay routes, building, the sixteen automatic checks and publishing (GitHub publishes the site only after every check passes).</p>' +
   '<p class="muted small">Version ' + esc(BUILD) + '</p></div>';
   app.appendChild(h);
 }
@@ -1205,10 +1237,19 @@ function announce(beforeIds) {
   else if (fresh.length > 1) toast(plural(fresh.length, 'new answer') + ' just came in.');
 }
 function answerIds() { var o = {}; polls().forEach(function (p) { everyone(p).forEach(function (x) { o[p.id + '|' + x.id + '|' + x.at] = 1; }); }); return o; }
+/* How often this page re-reads (CN-117): answers (the busy file) every 2 minutes, 3 when nobody has touched the page for
+   5 minutes; the polls every 15 minutes (only you change your own polls, and each save reads them fresh anyway). Nothing
+   while the tab is hidden; one catch-up read, for whatever is due, when it shows again. Nothing during a rate-limit pause. */
+var READ = { votes: 0, polls: 0 }, lastInput = Date.now();
+var MIN = 60000, VOTES_EVERY = 2 * MIN, VOTES_IDLE = 3 * MIN, POLLS_EVERY = 15 * MIN, IDLE_AFTER = 5 * MIN;
+function idle() { return Date.now() - lastInput > IDLE_AFTER; }
 function tick() {
-  if (document.hidden || PREVIEW || !DB.loaded) return;
+  if (document.hidden || PREVIEW || !DB.loaded || paused()) return;
+  var now = Date.now(), wantVotes = now - READ.votes >= (idle() ? VOTES_IDLE : VOTES_EVERY), wantPolls = now - READ.polls >= POLLS_EVERY;
+  if (!wantVotes && !wantPolls) return;
+  if (wantVotes) READ.votes = now; if (wantPolls) READ.polls = now;
   var ids = answerIds();
-  Promise.all([loadVotes(), loadPolls().catch(function () { return false; })]).then(function (ch) {
+  Promise.all([wantVotes ? loadVotes() : false, wantPolls ? loadPolls().catch(function () { return false; }) : false]).then(function (ch) {
     if (ch[0] || ch[1]) { announce(ids); if (STATE.pane) { var p = getPoll(STATE.pane); if (p) markSeen(p); } if (!$('.scrim') && STATE.tab !== 'new') render(); }
   });
 }
@@ -1220,8 +1261,10 @@ function fromHash() {
 function start() {
   SEEN = lsGet(seenKey(), {}) || {};
   render(); fromHash();
-  setInterval(tick, 60000);
-  document.addEventListener('visibilitychange', function () { if (!document.hidden) tick(); });
+  READ.votes = READ.votes || Date.now(); READ.polls = READ.polls || Date.now();
+  ['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach(function (ev) { document.addEventListener(ev, function () { lastInput = Date.now(); }, { passive: true, capture: true }); });
+  setInterval(tick, 20000);   /* only checks the clock; reads happen at the times above */
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) { lastInput = Date.now(); tick(); } });
 }
 window.addEventListener('beforeunload', function (e) { if (Object.keys(DB.pending).length && !PREVIEW) { e.preventDefault(); e.returnValue = ''; } });
 
@@ -1230,9 +1273,14 @@ function boot() {
   var rs = RS();
   if (!rs) { $('#app').innerHTML = '<div class="notice bad">Couldn’t load the sign-in. Reload the page.</div>'; return; }
   render();
-  rs.requireAccess(PROJECT, { toolName: TOOL }).then(function () {
+  rs.requireAccess(PROJECT, { toolName: TOOL }).then(function first() {
     return Promise.all([loadPolls(), loadVotes(), checkReady()]).then(start, function (e) {
       $('#app').innerHTML = '';
+      if (isRateLimit(e)) {   /* GitHub's hourly limit: say so quietly and open by itself when the pause ends */
+        $('#app').appendChild(el('div', 'notice', 'MISMO’s apps have used GitHub’s hourly allowance for a moment. Huddle will open by itself at about ' + esc(hm(PAUSE.until)) + '; nothing is lost.'));
+        setTimeout(first, Math.max(1000, PAUSE.until - Date.now() + 2000 + Math.floor(Math.random() * 8000)));
+        return;
+      }
       $('#app').appendChild(el('div', 'notice bad', e && e.code === 'UNKNOWN_PROJECT'
         ? '<b>Huddle isn’t connected to saving yet.</b> The <span class="kbd">huddle</span> entry in projects.json and the huddle-data repository are needed first (see the README).'
         : 'Couldn’t load Huddle (' + esc(e && (e.message || e.code)) + '). Reload the page to try again.'));

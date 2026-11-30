@@ -1,7 +1,8 @@
 # Huddle checks
 
-`npm test` runs `tests/run.js`: fourteen checks against the pages in PREVIEW mode (made-up polls built into
-huddle.js), so nothing real is read, saved or sent. GitHub runs them on every upload
+`npm test` runs `tests/run.js`: sixteen checks against the pages in PREVIEW mode (made-up polls built into
+huddle.js), so nothing real is read, saved or sent. The GitHub-limit check opens the staff page as it runs live, with a
+stand-in sign-in and relay inside the test browser, so it too reads and saves nothing real. GitHub runs them on every upload
 (`.github/workflows/checks.yml`) and publishes the site only when they all pass.
 
 | Check | What it catches |
@@ -19,6 +20,8 @@ huddle.js), so nothing real is read, saved or sent. GitHub runs them on every up
 | Incomplete link | The plain message when a link is cut short |
 | Search | The rail search finds polls and people |
 | Back button | The browser's Back goes to the last page (Help too), Forward goes again, an open poll panel closes first, and closing it with X leaves no extra step. Serves `/assets/back.js` from the live copy (or `MISMO_BACK=<file>`) |
+| GitHub's hourly limit (staff page) | A save that gets a 429 is kept in the browser with a quiet "Kept here; saves at …" line, nothing is read during the pause, and the same save goes after it (CN-117) |
+| GitHub's hourly limit (answer page) | An answer that gets a 429 stays on the page and is sent by itself after the pause |
 
 To run them on your own machine: `npm install`, `npx playwright install chromium`, `npm test`.
 Run one check: `node tests/run.js search`.

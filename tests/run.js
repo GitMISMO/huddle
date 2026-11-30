@@ -225,6 +225,74 @@ async function backJs() {
     expect(!s.errs.length, s.errs.join('\n')); await s.close();
   });
 
+  /* 10. GitHub's hourly limit (CN-117): the staff page as it runs live (resources.mismo.org, a stand-in sign-in and relay).
+     A save that gets a 429 is kept on the page, nothing is read during the pause, and the same save goes once it ends. */
+  await check('A save that hits GitHub’s hourly limit is kept and saved after', async () => {
+    const RELAY = 'https://rgvdi67cg27o5kcmiytcqbqnrm0hmztx.lambda-url.us-east-1.on.aws';
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+    const p = await ctx.newPage(), errs = [];
+    p.on('pageerror', e => errs.push(String(e)));
+    await p.route(/fonts\.(googleapis|gstatic)\.com/, r => r.abort());
+    const poll = { id: 'live1abcde', members: ['tester@mismo.org'], owner: 'tester@mismo.org', ownerName: 'Test Person', title: 'Limit Check Poll', about: '', where: 'Zoom', duration: 60, tz: 'America/New_York',
+      options: [{ id: 'o1', s: Date.now() + 864e5, e: Date.now() + 864e5 + 36e5 }], settings: { ifNeedBe: true, hidden: false, oneVote: false, limit: 0, askEmail: 'required', comments: true, deadline: null, notify: true },
+      code: 'LiveShareCode123456789', invitees: [], status: 'open', manual: {}, hiddenVoters: [], archived: false, createdAt: Date.now(), updatedAt: Date.now(), log: [] };
+    const log = [], puts = []; let limitOnce = true;
+    const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Allow-Methods': 'GET, PUT, POST, OPTIONS' };
+    await p.route(RELAY + '/**', async r => {
+      const q = r.request(), u = new URL(q.url()), m = q.method();
+      if (m === 'OPTIONS') return r.fulfill({ status: 204, headers: cors });
+      log.push({ at: Date.now(), m, path: u.pathname });
+      const json = (status, body) => r.fulfill({ status, headers: Object.assign({ 'Content-Type': 'application/json' }, cors), body: JSON.stringify(body) });
+      if (u.pathname === '/huddle/group-poll/ready') return json(200, { ok: true });
+      if (u.pathname === '/huddle/group-poll/votes') return json(200, { docs: {} });
+      if (u.pathname === '/huddle/data/polls' && m === 'GET') return json(200, { data: { docs: { [poll.id]: poll } }, sha: 'a1' });
+      if (u.pathname === '/huddle/data/polls' && m === 'PUT') {
+        if (limitOnce) { limitOnce = false; return json(429, { error: 'RATE_LIMITED', message: 'API rate limit exceeded for user ID 1.', resetAt: Date.now() + 3000 }); }
+        const b = JSON.parse(q.postData()); puts.push(b); return json(200, { data: b.content, sha: 'a2' });
+      }
+      return json(404, { error: 'NOT_FOUND' });
+    });
+    await p.route('https://resources.mismo.org/**', async r => {
+      const u = new URL(r.request().url());
+      if (u.pathname === '/assets/session.js') return r.fulfill({ contentType: 'application/javascript', body:
+        "document.documentElement.removeAttribute('data-rs-gate');window.ResourcesSession={current:function(){return{email:'tester@mismo.org',name:'Test Person'}},canEdit:function(){return true},token:function(){return 't'},signIn:function(){return Promise.resolve()},requireAccess:function(){return Promise.resolve()}};" });
+      if (u.pathname === '/assets/back.js') return r.fulfill({ contentType: 'application/javascript', body: await backJs() });
+      if (u.pathname.startsWith('/assets/')) return r.fulfill({ status: 404, body: '' });
+      const f = path.join(ROOT, u.pathname.replace(/^\/huddle\//, '/').replace(/\/$/, '/index.html'));
+      if (!f.startsWith(ROOT) || !fs.existsSync(f)) return r.fulfill({ status: 404, body: '' });
+      return r.fulfill({ contentType: TYPES[path.extname(f)] || 'application/octet-stream', body: fs.readFileSync(f) });
+    });
+    await p.goto('https://resources.mismo.org/huddle/'); await p.waitForTimeout(1200);
+    expect(await p.locator('.mp-row').count() === 1, 'the live-mode page did not load the stand-in poll');
+    await p.locator('.mp-row').first().click(); await p.waitForTimeout(500);
+    await p.click('#mp-pane .btn:has-text("Archive")'); await p.waitForTimeout(1500);
+    const st = await p.textContent('#savestate');
+    expect(/Kept here; saves at/.test(st), 'no quiet "kept, saves at" line after the 429: ' + st);
+    const kept = await p.evaluate(() => JSON.parse(localStorage.getItem('tools:huddle:unsaved:tester@mismo.org') || 'null'));
+    expect(kept && kept.live1abcde && kept.live1abcde.archived === true, 'the change was not kept in the browser after the 429');
+    const hitAt = Date.now();
+    let waited = 0; while (!puts.length && waited < 20000) { await p.waitForTimeout(500); waited += 500; }
+    expect(puts.length === 1 && puts[0].content.docs.live1abcde.archived === true, 'the kept save was not sent after the pause');
+    const during = log.filter(x => x.at > hitAt && x.at < hitAt + 2500 && x.m === 'GET');
+    expect(!during.length, 'the page read the relay during the pause: ' + JSON.stringify(during));
+    await p.waitForTimeout(300);
+    expect(/^(Saved)?$/.test((await p.textContent('#savestate')).trim()), 'save line after the pause: ' + await p.textContent('#savestate'));
+    expect(!(await p.evaluate(() => localStorage.getItem('tools:huddle:unsaved:tester@mismo.org'))), 'the kept change was not cleared after saving');
+    expect(!errs.length, errs.join('\n')); await ctx.close();
+  });
+  await check('An answer that hits GitHub’s hourly limit is kept and sent after', async () => {
+    const s = await open('poll.html?preview=1&force429=1'), p = s.page; await p.waitForTimeout(400);
+    await p.fill('#name', 'Sam Check'); await p.fill('#email', 'sam@example.com');
+    await p.locator('.opt .tri button.y').first().click();
+    await p.click('#send'); await p.waitForTimeout(500);
+    const say = await p.textContent('#say');
+    expect(/kept here and will send by themselves/.test(say), 'no quiet "will send" line after the 429: ' + say);
+    expect(await p.isDisabled('#send'), 'Send should wait while the answer is held');
+    await p.waitForTimeout(4500);
+    expect((await p.textContent('#state')).includes('Your answers are in'), 'the held answer was not sent after the pause');
+    expect(!s.errs.length, s.errs.join('\n')); await s.close();
+  });
+
   await browser.close(); server.close();
   const failed = results.filter(r => !r.ok).length;
   console.log('\n' + (failed ? failed + ' of ' + results.length + ' checks FAILED' : 'All ' + results.length + ' checks passed'));

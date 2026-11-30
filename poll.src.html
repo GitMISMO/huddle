@@ -215,10 +215,26 @@ __LOGO__
   function range(o) { if (o.d) return 'All day'; var a = time(o.s), b = time(o.e); if (a.slice(-2) === b.slice(-2)) a = a.slice(0, -3); return a + '–' + b + ' ' + abbr(o.s); }
   function start(o) { return o.d ? Date.parse(o.d + 'T00:00:00Z') : o.s; }
   function note(kind, html) { $('state').innerHTML = html ? '<div class="note ' + (kind || '') + '">' + html + '</div>' : ''; }
+  /* GitHub's hourly limit (CN-014, CN-117): a rate-limit answer (HTTP 429, RATE_LIMITED or "rate limit exceeded") waits
+     5 minutes, or until the reset time it gives, then tries again by itself. An answer that hits it stays on the page and
+     is sent then; nothing is lost. FORCE_429 (preview only, ?force429=1) lets the checks prove it. */
+  var PAUSE = 0, FORCE_429 = PREVIEW && /[?&]force429=1\b/.test(location.search), FORCED = false;
+  function limited(e) { return !!e && (e.status === 429 || e.code === 'RATE_LIMITED' || /rate limit exceeded/i.test(String(e.message || ''))); }
+  function pauseUntil(j, r) {
+    var now = Date.now(), v = j && (j.resetAt || j.reset || j.resetTime), t = 0;
+    if (v) t = typeof v === 'number' ? (v < 1e12 ? v * 1000 : v) : Date.parse(v);
+    if (!t && j && j.retryAfter != null && !isNaN(+j.retryAfter)) t = now + j.retryAfter * 1000;
+    if (!t && r && r.headers) { var h = r.headers.get('Retry-After'); if (h && !isNaN(+h)) t = now + h * 1000; }
+    if (!(t > now + 1000) || t > now + 65 * 60000) t = now + (FORCED ? 3000 : 5 * 60000);
+    PAUSE = Math.max(PAUSE, t);
+  }
+  function waitMs() { return Math.max(1000, PAUSE - Date.now() + (FORCED ? 200 : 2000 + Math.floor(Math.random() * 8000))); }
+  function hm(t) { return new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }); }
   function call(path, body) {
+    if (FORCE_429 && path === 'answer') { FORCE_429 = false; FORCED = true; return new Promise(function (res, rej) { setTimeout(function () { var e = new Error('API rate limit exceeded'); e.code = 'RATE_LIMITED'; e.status = 429; e.body = {}; pauseUntil({}, null); rej(e); }, 100); }); }
     if (PREVIEW) return new Promise(function (res) { setTimeout(function () { res(sample(path, body)); }, 200); });
     return fetch(RELAY_URL + '/huddle/group-poll/' + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store', referrerPolicy: 'no-referrer' })
-      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) { var e = new Error(j.message || ('HTTP ' + r.status)); e.code = j.error; e.status = r.status; e.body = j; throw e; } return j; }); },
+      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) { var e = new Error(j.message || ('HTTP ' + r.status)); e.code = j.error; e.status = r.status; e.body = j; if (limited(e)) pauseUntil(j, r); throw e; } return j; }); },
         function () { var e = new Error('offline'); e.code = 'OFFLINE'; throw e; });
   }
   function sample(path, body) {
@@ -345,7 +361,14 @@ __LOGO__
     var body = { p: P, name: name, email: D.settings.askEmail === 'off' ? '' : email, answers: out, comment: D.settings.comments ? $('comment').value.trim() : '', startedAt: started, website: $('website').value };
     if (V) body.v = V; if (I) body.i = I; if (K) body.k = K;
     $('send').disabled = true; say.style.color = ''; say.textContent = 'Sending…';
+    send(body, name, out);
+  });
+  var held = null;
+  window.addEventListener('beforeunload', function (e) { if (held) { e.preventDefault(); e.returnValue = ''; } });
+  function send(body, name, out) {
+    var say = $('say');
     call('answer', body).then(function (r) {
+      held = null;
       if (r && r.v) { V = r.v; try { localStorage.setItem(MEKEY, V); } catch (e2) {} }
       var editLink = location.origin + location.pathname + '#p=' + P + (V ? '&v=' + V : (K ? '&k=' + K : '&i=' + I));
       $('form').hidden = true; $('after').innerHTML = '';
@@ -358,6 +381,14 @@ __LOGO__
       $('cplink').onclick = function () { var b = this; (navigator.clipboard ? navigator.clipboard.writeText(editLink) : Promise.reject()).then(function () { b.textContent = 'Copied'; }, function () { prompt('Copy your link:', editLink); }); };
       window.scrollTo(0, 0);
     }, function (err) {
+      if (limited(err)) {
+        /* GitHub's hourly limit: keep the answer on the page and send it by itself when the pause ends */
+        held = body; say.style.color = ''; $('send').disabled = true;
+        say.textContent = 'Your answers are kept here and will send by themselves at about ' + hm(PAUSE) + '. You can leave this page open.';
+        setTimeout(function () { if (held === body) { say.textContent = 'Sending…'; send(body, name, out); } }, waitMs());
+        return;
+      }
+      held = null;
       $('send').disabled = false; say.style.color = 'var(--bad)';
       if (err.code === 'FULL') { (err.body.options || []).forEach(function (id) { if (D.full.indexOf(id) < 0) D.full.push(id); delete ans[id]; }); paintOpts(); paintGrid(); }
       say.textContent = err.code === 'TOO_MANY' ? 'Several answers were just sent from here. Please try again in a few minutes.' :
@@ -367,7 +398,7 @@ __LOGO__
         err.code === 'OFFLINE' ? 'Couldn’t connect. Press Send again; if it still won’t go, your network may be blocking it, so reply to the organizer’s email with the times that work.' :
         'Your answers couldn’t be saved just now. Please try again in a minute.';
     });
-  });
+  }
   if (!P || !(K || I || V)) { note('bad', '<b>This link isn’t complete.</b> Open it straight from the email or message you received.'); return; }
   if (PREVIEW) $('pv').hidden = false;
   var BLOCKED = '<b>This page couldn’t reach MISMO’s poll service from your network.</b> Some company networks block it. Reply to the organizer’s email with the days and times that work for you, or open the link on your phone using mobile data instead of the office Wi-Fi.';
@@ -384,6 +415,7 @@ __LOGO__
             : '<b>Answering online isn’t open quite yet.</b> Please reply to the email you received with the days and times that work for you, and the organizer will add your answer.');
         });
       }
+      else if (limited(err)) { note('', '<p class="muted">Loading the poll… (busy for a few minutes; it will open by itself at about ' + esc(hm(PAUSE)) + ')</p>'); setTimeout(function () { load(n); }, waitMs()); }
       else if (err.code === 'TOO_MANY') note('warn', 'Too many tries from here in a short time. Please wait a few minutes and reload.');
       else if (err.code === 'OFFLINE') note('bad', BLOCKED);
       else note('bad', 'The poll couldn’t be loaded just now. Please reload the page in a minute.');
