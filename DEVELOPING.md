@@ -29,7 +29,7 @@ nothing private ever goes anywhere in it.
 
 ## Where the Data Lives
 
-All data is in the **private** repository `GitMISMO/huddle-data`, reached only through Perry's save relay under the project
+All data is in the **private** repository `GitMISMO/huddle-data`, reached only through the shared save relay (Jonna runs it since Dec 2, 2026; Perry before) under the project
 key `huddle` (entry in `GitMISMO.github.io/_internal/projects.json`), after the shared resources.mismo.org sign-in
 (`/assets/session.js`).
 
@@ -97,7 +97,8 @@ bar says "Kept here; saves at …" (a quiet line, not an error), and the same sa
 back, never counted as a failed try. On `poll.html` an answer that hits it stays on the page with a line saying it will
 send by itself, and goes when the pause ends (leaving the page asks first). System Health shows the pause as a Warning. The checks
 force a 429 on both pages (`?force429=1` makes the preview answer page do it once). Huddle has no GitHub jobs that use a
-MISMOGH key (its only workflow, checks.yml, publishes with GitHub's own Pages token).
+personal key: checks.yml publishes with GitHub's own Pages token, and huddle-data's Storage Check uses that repository's
+own GITHUB_TOKEN (CN-288).
 
 ## Background Problems Go on System Health, Never in a Pop-Up (CN-120)
 
@@ -107,8 +108,24 @@ hourly limit) shows only on **System Health**, as a **Problem** or **Warning** l
 seen by this page, `since()` in `huddle.js`) and what fixes it. Messages about the person's own action stay (their save is
 kept and will go, the page is busy and will open by itself, their own answer will send by itself) but are worded calmly
 and never name the relay, GitHub, a flow, a job or a feed. Huddle has no System Health count or badge in the left rail; if
-one is ever added it shows only for Jonna. Huddle has no Power Automate flows, feeds or GitHub jobs of its own to watch
+one is ever added it shows only for Jonna. Huddle has no Power Automate flows or feeds of its own to watch, and one GitHub job (the Storage Check, below)
 (the organizer email is the relay's mail flow, which the Failure Watcher covers).
+
+## Storage Watch (CN-288)
+
+The save relay can't save a file over 1 MB. Every file Huddle saves is watched at 70% of that (716,800 bytes):
+
+- **Storage Check** (`GitMISMO/huddle-data`, `.github/workflows/storage-check.yml`, `tools/storage-check.mjs`): daily at about
+  4:23 AM Denver, and by hand (Actions > Huddle Storage Check > Run workflow, so the Schedule Keeper can start it if GitHub
+  skips it). It measures every `.json` file in huddle-data, writes `data/health-report.json` (the Failure Watcher's health
+  report format: one red problem per file over the line, `key` `storage-<file>`), and fails with a plain message naming the
+  file and its size, so the Failure Watcher picks it up. It uses that repository's own GITHUB_TOKEN and sends nothing.
+  Its tests: `node tools/storage-check.test.mjs` (date-proof: `TEST_NOW=<date>`).
+- **System Health** has a **Storage** line: the polls and answers files as this page reads them (the whole files for the
+  see-all list; only your own part for everyone else), shown as a Problem when one is over the line.
+- Nothing in Huddle is a log that only grows: each poll's `log` keeps its last 80 entries, and answers are capped by the
+  relay (400 an hour). If `votes/votes.json` ever nears the line, splitting it (for example one file per month) is a relay
+  change and goes to Jonna.
 
 ## Relay Routes (relay request 12)
 
@@ -120,7 +137,7 @@ one is ever added it shows only for Jonna. Huddle has no Power Automate flows, f
 | `GET /huddle/group-poll/votes` | Yes | The answers to the caller's own polls (every poll for the see-all list), never the codes |
 
 They are switched on by `"groupPolls": true` on the `huddle` entry in projects.json (done) **and** the relay code being
-deployed (relay request 12, Perry). Until then they answer 404; the staff page says so on System Health and in the poll
+deployed (Huddle's relay request 12, now carried in Relay Request 14, which Jonna sends MBA IT on Mondays; due Dec 7, 2026). Until then they answer 404; the staff page says so on System Health and in the poll
 panel, and organizers type answers in by hand. Guards match the Scheduler's guest routes: Origin required, a honeypot
 field, a 2-second minimum, hourly limits per address (120 views, 20 answers) and overall (400 answers), 16 kB cap.
 
@@ -147,7 +164,7 @@ facilitators are added by name. The tool is listed in `GitMISMO.github.io/assets
 
 1. Change the sources (`index.src.html`, `poll.src.html`, `huddle.js`, `huddle.css`, `rail.js`).
 2. `python3 build.py`.
-3. `npm test` (seventeen checks, including an automatic accessibility scan of every page in light and dark; `tests/README.md`).
+3. `npm test` (eighteen checks, including an automatic accessibility scan of every page in light and dark; `tests/README.md`).
 4. Add a line to `CHANGELOG.md`.
 5. Upload to `main`. GitHub runs **Huddle Checks and Publish**: if every check passes it publishes the site; if one fails
    the site stays on the version before. Emergency only: Actions > Huddle Checks and Publish > Run workflow > Skip the checks.

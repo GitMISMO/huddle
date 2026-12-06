@@ -9,6 +9,16 @@ const vm = require('vm');
 const { chromium } = require('playwright');
 
 const ROOT = path.join(__dirname, '..');
+/* Date-proof (CN-288): no check assumes today's date; sample dates are built from the run's own clock. To prove it,
+   TEST_NOW=<date> (for example TEST_NOW=2027-01-31T23:30:00Z or 2026-12-31T23:30:00Z) runs every check as if it were
+   that moment, in Node and in the test browser alike. */
+const TEST_NOW = process.env.TEST_NOW ? Date.parse(process.env.TEST_NOW) : null;
+if (process.env.TEST_NOW && isNaN(TEST_NOW)) throw new Error('TEST_NOW is not a date: ' + process.env.TEST_NOW);
+const SHIFT = TEST_NOW === null ? 0 : TEST_NOW - Date.now();
+const now = () => Date.now() + SHIFT;   /* the test browser's time; anything sent to the page is built from it */
+if (TEST_NOW !== null) console.log('  Clock set to ' + new Date(now()).toISOString());
+async function setClock(ctx) { if (TEST_NOW !== null) await ctx.clock.install({ time: now() }); }
+
 const results = [];
 const only = process.argv.slice(2);
 async function check(name, fn) {
@@ -44,6 +54,7 @@ async function backJs() {
   const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME, args: ['--no-sandbox'] } : {});
   async function open(url, { width = 1440, theme = 'light' } = {}) {
     const ctx = await browser.newContext({ viewport: { width, height: 1000 }, acceptDownloads: true });
+    await setClock(ctx);
     const page = await ctx.newPage(), errs = [];
     page.on('pageerror', e => errs.push(String(e)));
     /* fonts come from Google; offline runs shouldn't fail on them */
@@ -107,6 +118,14 @@ async function backJs() {
       if (s.errs.length > before) broken.push(tab + ': ' + s.errs.slice(before).join(' | '));
     }
     await s.close(); expect(!broken.length, broken.join('\n'));
+  });
+
+  /* Storage watch (CN-288): System Health says how full the polls and answers files are, against 70% of 1 MB */
+  await check('System Health shows how full the saved files are', async () => {
+    const s = await open('index.html'); await s.page.evaluate(() => window.go('health')); await s.page.waitForTimeout(300);
+    const t = await s.page.textContent('#app');
+    expect(/Storage/.test(t) && /Polls file about .+ answers file about .+700 kB/.test(t), 'no Storage line on System Health: ' + t.slice(0, 300));
+    expect(!s.errs.length, s.errs.join('\n')); await s.close();
   });
 
   /* 5. An organizer's whole round: make a poll, email it, type in an answer, pick a time, the invite */
@@ -258,12 +277,13 @@ async function backJs() {
   await check('A save that hits GitHub’s hourly limit is kept and saved after', async () => {
     const RELAY = 'https://rgvdi67cg27o5kcmiytcqbqnrm0hmztx.lambda-url.us-east-1.on.aws';
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+    await setClock(ctx);
     const p = await ctx.newPage(), errs = [];
     p.on('pageerror', e => errs.push(String(e)));
     await p.route(/fonts\.(googleapis|gstatic)\.com/, r => r.abort());
     const poll = { id: 'live1abcde', members: ['tester@mismo.org'], owner: 'tester@mismo.org', ownerName: 'Test Person', title: 'Limit Check Poll', about: '', where: 'Zoom', duration: 60, tz: 'America/New_York',
-      options: [{ id: 'o1', s: Date.now() + 864e5, e: Date.now() + 864e5 + 36e5 }], settings: { ifNeedBe: true, hidden: false, oneVote: false, limit: 0, askEmail: 'required', comments: true, deadline: null, notify: true },
-      code: 'LiveShareCode123456789', invitees: [], status: 'open', manual: {}, hiddenVoters: [], archived: false, createdAt: Date.now(), updatedAt: Date.now(), log: [] };
+      options: [{ id: 'o1', s: now() + 864e5, e: now() + 864e5 + 36e5 }], settings: { ifNeedBe: true, hidden: false, oneVote: false, limit: 0, askEmail: 'required', comments: true, deadline: null, notify: true },
+      code: 'LiveShareCode123456789', invitees: [], status: 'open', manual: {}, hiddenVoters: [], archived: false, createdAt: now(), updatedAt: now(), log: [] };
     const log = [], puts = []; let limitOnce = true;
     const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Allow-Methods': 'GET, PUT, POST, OPTIONS' };
     await p.route(RELAY + '/**', async r => {
@@ -275,7 +295,7 @@ async function backJs() {
       if (u.pathname === '/huddle/group-poll/votes') return json(200, { docs: {} });
       if (u.pathname === '/huddle/data/polls' && m === 'GET') return json(200, { data: { docs: { [poll.id]: poll } }, sha: 'a1' });
       if (u.pathname === '/huddle/data/polls' && m === 'PUT') {
-        if (limitOnce) { limitOnce = false; return json(429, { error: 'RATE_LIMITED', message: 'API rate limit exceeded for user ID 1.', resetAt: Date.now() + 3000 }); }
+        if (limitOnce) { limitOnce = false; return json(429, { error: 'RATE_LIMITED', message: 'API rate limit exceeded for user ID 1.', resetAt: now() + 3000 }); }
         const b = JSON.parse(q.postData()); puts.push(b); return json(200, { data: b.content, sha: 'a2' });
       }
       return json(404, { error: 'NOT_FOUND' });

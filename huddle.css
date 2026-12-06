@@ -843,7 +843,8 @@ pre.src{white-space:pre-wrap}
 .mp-dayh b{font-size:18px;line-height:1.2}
 .mp-dayh i{font-style:normal;font-size:11px;font-weight:700;color:var(--pick-ink);background:var(--pick);border-radius:3px;padding:0 6px;margin-top:2px}
 .mp-dayh.today b{color:var(--c1)}
-.mp-dayh.past{opacity:.45}
+:root[data-theme="dark"] .mp-dayh.today b{color:var(--link)}   /* the dark blue fell short of contrast on the week grid (Dec 31 run, CN-288) */
+.mp-dayh.past b{color:var(--ink-3);font-weight:400}   /* past days read as faded but still meet contrast (found by the Dec 31 run, CN-288) */
 .mp-cal.days .mp-dayh:not(.past){cursor:pointer;padding:20px 4px}
 .mp-cal.days .mp-dayh:not(.past):hover{background:var(--sky-wash)}
 .mp-cal.days .mp-dayh.on{background:var(--sky-wash)}

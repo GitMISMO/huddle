@@ -223,6 +223,13 @@ function loadVotes() {
     VOTES.error = e.code || e.message; return false;
   });
 }
+/* Storage watch (CN-288): the save relay can't save a file over 1 MB, so each file is watched at 70% of that (716,800 bytes).
+   The page measures what it reads (the whole files for the see-all list, only your own part for everyone else); the
+   daily Storage Check in GitMISMO/huddle-data measures the whole files and fails, for the Failure Watcher, when one is over. */
+var STORE_LIMIT = 716800;
+function bytes(o) { try { return new TextEncoder().encode(JSON.stringify(o)).length; } catch (e) { return 0; } }
+function storeSizes() { return { polls: bytes({ docs: DB.docs }), votes: bytes({ docs: VOTES.docs }) }; }
+function kb(n) { return n < 1024 ? n + ' bytes' : Math.round(n / 1024) + ' kB'; }
 function checkReady() {
   if (PREVIEW) { HEALTH.ready = true; HEALTH.readyAt = Date.now(); return Promise.resolve(); }
   return fetch(RELAY_URL + '/' + PROJECT + '/group-poll/ready', { cache: 'no-store' }).then(function (r) { HEALTH.ready = r.ok; HEALTH.readyAt = Date.now(); }, function () { HEALTH.ready = false; HEALTH.readyAt = Date.now(); });
@@ -1184,6 +1191,13 @@ function renderHealth(app) {
     row('Answers through links', HEALTH.ready === null ? null : HEALTH.ready ? true : 'warn', HEALTH.ready ? 'Switched on. People can open poll links and answer.' : HEALTH.ready === false ? 'Not live yet: the relay’s answer routes aren’t answering (the setting in projects.json is already on). People who open a link are asked to reply by email; organizers type their answers in by hand.' : 'Checking…', 'Relay routes /group-poll/view and /group-poll/answer → votes/votes.json', 'links', 'Perry deploys relay request 12 (in this repository’s _internal/relay-request-12).') +
     row('Reading answers', VOTES.error ? false : VOTES.off ? null : true, VOTES.error ? 'Couldn’t read answers: ' + esc(VOTES.error) : VOTES.off ? 'Waiting on the same switch as above.' : 'Working. Checked ' + esc(whenAgo(VOTES.at || Date.now())) + '; checked every 2 minutes while this page is showing (3 when you haven’t used it for a while), never while it’s in a background tab.', 'Relay route /group-poll/votes (signed in; only your own polls)', 'votes', 'Huddle tries again every few minutes by itself. If it lasts, Jonna checks the save relay with Perry.') +
     row('Email when someone answers', HEALTH.ready ? true : null, 'Sent by the relay to the poll’s organizer through the platform’s Power Automate mail flow, unless the organizer turned it off on that poll. Never sent to the people answering.', 'Relay → Power Automate mail flow (MAIL_FLOW_URL)') +
+    (function () {
+      var z = storeSizes(), over = [];
+      if (z.polls > STORE_LIMIT) over.push('the polls file (data/polls.json) is ' + kb(z.polls));
+      if (z.votes > STORE_LIMIT) over.push('the answers file (votes/votes.json) is ' + kb(z.votes));
+      var part = isAdmin() ? '' : ' (the part you can see; the daily Storage Check measures the whole files)';
+      return row('Storage', over.length ? false : true, over.length ? 'Over 70% of the save relay’s 1 MB limit: ' + esc(over.join('; ')) + '.' : 'Fine. Polls file about ' + esc(kb(z.polls)) + ', answers file about ' + esc(kb(z.votes)) + part + ', against a watch line of 700 kB (70% of the 1 MB a save can hold).', 'GitMISMO/huddle-data; checked daily by its Storage Check', 'storage', over.length ? 'Jonna’s Claude moves closed polls or old answers into a second file before it reaches 1 MB; nothing is lost meanwhile.' : '');
+    })() +
     row('GitHub’s hourly limit', paused() ? 'warn' : true, paused() ? 'MISMO’s apps reached GitHub’s hourly allowance. Huddle is pausing its reads until about ' + esc(hm(PAUSE.until)) + '; any change you make is kept here and saves then.' : 'Fine. Huddle reads answers every 2 to 3 minutes and your polls every 15, and waits out the limit if it’s ever reached.', 'Shared by every app on the save relay (5,000 GitHub calls an hour)', 'limit', 'Nothing to do: it clears by itself when GitHub’s hour resets. If it happens often, Jonna looks at which app is reading too much.') +
     '</tbody></table></div>';
   $('.acts', t).appendChild(btn('Check Again', '', 'ghost sm', function () { Promise.all([checkReady(), loadPolls().catch(function () {}), loadVotes()]).then(render); }));
@@ -1221,10 +1235,11 @@ function renderHelp(app) {
   '<tr><td>Email when someone answers</td><td>Sent by the relay through the platform’s Power Automate mail flow, to the organizer only. The only email Huddle sends by itself.</td></tr>' +
   '<tr><td>Emails to the people you poll, and calendar invites</td><td>Never sent from here. Each button opens a draft in your own Outlook (Outlook on the web), your email app, or an .ics file for classic Outlook; you press Send.</td></tr>' +
   '<tr><td>Team HQ</td><td>A dashboard tile (Add a Tile) reads this page’s name, description, the boxes on My Polls and the At a Glance line. Team HQ only reads.</td></tr>' +
+  '<tr><td>Storage Check</td><td>Once a day a GitHub job in GitMISMO/huddle-data measures every saved file against 70% of the save relay’s 1 MB limit and writes the result to <span class="kbd">data/health-report.json</span>, which Jonna’s Failure Watcher reads. It changes nothing else and sends nothing.</td></tr>' +
   '<tr><td>Connections Map</td><td>Every hand-off above is written down in the MISMO Connections Map.</td></tr>' +
   '</tbody></table>' +
-  '<h2>If Something’s Wrong</h2><p><b>System Health</b> shows whether saving, answering through links and reading answers are working, and when they last ran. Problems in the background (answering through links not switched on, answers that can’t be read, MISMO’s shared GitHub allowance used up) appear only there, as a Problem or Warning with since when and what fixes it, never as a pop-up on the pages you work in. If your own change hasn’t saved, it’s kept in your browser and tried again; the top bar says so, and if Huddle is busy for a few minutes it says when your change will save. It is never lost or undone.</p><p>Questions: Jonna Critchley.</p>' +
-  '<h2>For Whoever Maintains Huddle</h2><p>The developer guide is DEVELOPING.md in the GitMISMO/huddle repository: files, data shapes, relay routes, building, the seventeen automatic checks (one scans every page for accessibility problems) and publishing (GitHub publishes the site only after every check passes).</p>' +
+  '<h2>If Something’s Wrong</h2><p><b>System Health</b> shows whether saving, answering through links and reading answers are working, and when they last ran, and how full the polls and answers files are (a file over 70% of the 1 MB a save can hold shows there as a Problem, and the daily Storage Check fails so Jonna’s Failure Watcher looks into it). Problems in the background (answering through links not switched on, answers that can’t be read, MISMO’s shared GitHub allowance used up) appear only there, as a Problem or Warning with since when and what fixes it, never as a pop-up on the pages you work in. If your own change hasn’t saved, it’s kept in your browser and tried again; the top bar says so, and if Huddle is busy for a few minutes it says when your change will save. It is never lost or undone.</p><p>Questions: Jonna Critchley.</p>' +
+  '<h2>For Whoever Maintains Huddle</h2><p>The developer guide is DEVELOPING.md in the GitMISMO/huddle repository: files, data shapes, relay routes, building, the eighteen automatic checks (one scans every page for accessibility problems) and publishing (GitHub publishes the site only after every check passes).</p>' +
   '<p class="muted small">Version ' + esc(BUILD) + '</p></div>';
   app.appendChild(h);
 }
