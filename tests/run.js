@@ -188,6 +188,34 @@ async function backJs() {
     await s.close();
   });
 
+  /* 8b. Accessibility (CN-242, huddle-a11y): axe-core scans every page, the poll panel, a dialog and the answer page,
+     light and dark, for WCAG 2.1 A and AA problems (labels, contrast, keyboard use, names on buttons and links).
+     One problem anywhere fails the run, with where it is and what's wrong. */
+  await check('Accessibility scan finds no problems (light and dark)', async () => {
+    const AXE = fs.readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8'), found = [];
+    const scan = async (p, where) => {
+      await p.addScriptTag({ content: AXE });
+      const r = await p.evaluate(() => window.axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] }, resultTypes: ['violations'] }));
+      for (const v of r.violations) found.push(where + ': ' + v.id + ' (' + v.help + ') at ' + v.nodes.slice(0, 3).map(n => n.target.join(' ')).join(', ') + (v.nodes.length > 3 ? ' and ' + (v.nodes.length - 3) + ' more' : ''));
+    };
+    for (const theme of ['light', 'dark']) {
+      let s = await open('index.html', { theme });
+      for (const tab of ['mine', 'new', 'admin', 'health', 'help']) { await s.page.evaluate(t => window.go(t), tab); await s.page.waitForTimeout(300); await scan(s.page, theme + ' staff ' + tab); }
+      await s.close();
+      s = await open('index.html#p=demo1abcde', { theme }); await s.page.waitForTimeout(300); await scan(s.page, theme + ' poll panel');
+      await s.page.click('text=Email the Poll'); await s.page.waitForTimeout(200); await scan(s.page, theme + ' email dialog'); await s.close();
+      for (const width of [390, 1440]) {
+        s = await open('poll.html', { theme, width }); await s.page.waitForTimeout(400); await scan(s.page, theme + ' answer page ' + width + 'px');
+        if (width === 390) {
+          await s.page.fill('#name', 'Sam Check'); await s.page.locator('.opt .tri button.y').first().click();
+          await s.page.click('#send'); await s.page.waitForTimeout(600); await scan(s.page, theme + ' answer page after sending');
+        }
+        await s.close();
+      }
+    }
+    expect(!found.length, found.join('\n'));
+  });
+
   /* 9. The browser's Back button (CN-033): pages are steps, an open panel closes first, the X leaves no step behind */
   await check('Back button: closes the panel, then returns to the last page', async () => {
     const s = await open('index.html'), p = s.page;

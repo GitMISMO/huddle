@@ -28,8 +28,8 @@
   --navy:#0d314c; --sky:#74bfeb; --navy-deep:#06202f; --navy-mid:#14486e; --sky-soft:#a9d8f3; --sky-wash:#e4f2fb;
   --ground:#f1f6fa; --surface:#ffffff; --surface-2:#f6fafd; --surface-3:#e9f1f8;
   --border:#d5e2ed; --border-strong:#adc4d6; --rule:#e5eef5;
-  --ink:#0d314c; --ink-2:#456179; --ink-3:#7794aa;
-  --good:#0f7b5c; --bad:#b3372c; --warn:#a2701a; --good-soft:#e2f3ec; --bad-soft:#fbe9e7; --warn-soft:#fbf1dc;
+  --ink:#0d314c; --ink-2:#456179; --ink-3:#516e84;
+  --good:#0f7b5c; --bad:#b3372c; --warn:#8f6214; --good-soft:#e2f3ec; --bad-soft:#fbe9e7; --warn-soft:#fbf1dc;
   --free:#d9efe5; --some:#fbecc9; --busy:#f3d6d2; --unk:#eef3f7;
   --btn:#0d314c; --btn-ink:#fff;
   --sans:"IBM Plex Sans",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
@@ -38,7 +38,7 @@
 @media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
   --ground:#061722; --surface:#0d2837; --surface-2:#123143; --surface-3:#173c52;
   --border:#1f4a63; --border-strong:#2f6688; --rule:#173547;
-  --ink:#e9f4fb; --ink-2:#a6c5d9; --ink-3:#7a9db4;
+  --ink:#e9f4fb; --ink-2:#a6c5d9; --ink-3:#94b4c9;
   --good:#4fc79b; --bad:#f08579; --warn:#e0a83c; --good-soft:#123a30; --bad-soft:#3d1f1d; --warn-soft:#3a2e14; --sky-wash:#102f41;
   --free:#16463a; --some:#4a3b17; --busy:#4b2422; --unk:#173547;
   --btn:#74bfeb; --btn-ink:#06202f; color-scheme:dark;
@@ -46,7 +46,7 @@
 :root[data-theme="dark"]{
   --ground:#061722; --surface:#0d2837; --surface-2:#123143; --surface-3:#173c52;
   --border:#1f4a63; --border-strong:#2f6688; --rule:#173547;
-  --ink:#e9f4fb; --ink-2:#a6c5d9; --ink-3:#7a9db4;
+  --ink:#e9f4fb; --ink-2:#a6c5d9; --ink-3:#94b4c9;
   --good:#4fc79b; --bad:#f08579; --warn:#e0a83c; --good-soft:#123a30; --bad-soft:#3d1f1d; --warn-soft:#3a2e14; --sky-wash:#102f41;
   --free:#16463a; --some:#4a3b17; --busy:#4b2422; --unk:#173547;
   --btn:#74bfeb; --btn-ink:#06202f; color-scheme:dark;
@@ -196,7 +196,7 @@ c57 -33 76 -84 76 -200 0 -116 -19 -167 -76 -200 -32 -19 -52 -20 -294 -20
       </section>
       <section class="card" id="peoplecard" hidden>
         <div class="card-h"><h2>Everyone’s Answers</h2><span class="r" id="peoplecount"></span></div>
-        <div class="gridwrap"><table class="g" id="grid"></table></div>
+        <div class="gridwrap" tabindex="0" role="region" aria-label="Everyone’s Answers"><table class="g" id="grid"></table></div>
       </section>
       <section class="card" id="commentcard">
         <label for="comment"><h2 style="display:inline;font-size:17px">Comment</h2> <span class="muted small">(optional)</span></label>

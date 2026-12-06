@@ -21,6 +21,7 @@ would notice.
 | `tests/` | The automatic checks (`npm test`); see `tests/README.md`. |
 | `.github/workflows/checks.yml` | Runs the checks on every upload and publishes the site only if they pass. |
 | `_internal/relay-request-12/` | The relay change Huddle needs for answering through links, its tests, and the request to Perry. |
+| `DATA-INVENTORY.md` | What personal data Huddle holds, where, what counts as activity, how long it keeps it and how many people MISMO's 5-year rule would clear (CN-242). Update it when a new kind of personal data is added. |
 | `CHANGELOG.md` | One line per change people would notice. Add one with every upload. |
 
 `_internal/` is not served by the website (GitHub Pages skips folders starting with `_`), but this repository is public:
@@ -146,7 +147,7 @@ facilitators are added by name. The tool is listed in `GitMISMO.github.io/assets
 
 1. Change the sources (`index.src.html`, `poll.src.html`, `huddle.js`, `huddle.css`, `rail.js`).
 2. `python3 build.py`.
-3. `npm test` (sixteen checks; `tests/README.md`).
+3. `npm test` (seventeen checks, including an automatic accessibility scan of every page in light and dark; `tests/README.md`).
 4. Add a line to `CHANGELOG.md`.
 5. Upload to `main`. GitHub runs **Huddle Checks and Publish**: if every check passes it publishes the site; if one fails
    the site stays on the version before. Emergency only: Actions > Huddle Checks and Publish > Run workflow > Skip the checks.
@@ -161,7 +162,7 @@ MISMO brand (navy #0d314c, sky #74bfeb, IBM Plex Sans, never a monospace face), 
 buttons, tags and chips (no pills, the checks enforce a 12px maximum radius); no big empty areas (short lists are
 followed by the person's other polls, and the side column carries At a Glance, Latest Answers and Coming Up); each
 section is its own page in the left rail; a record opens in the wide right-hand panel; dates are typeable with a
-calendar button beside them; explicit Save; Chicago title case on headings and labels; plain language.
+calendar button beside them; explicit Save; accessible (CN-242: every page passes an automatic WCAG 2.1 AA scan for labels, contrast and keyboard use, light and dark; `--ink-3` and `--warn` were darkened, and lightened in dark, to meet contrast); Chicago title case on headings and labels; plain language.
 Browser tab icon: both pages' `<head>` have exactly one icon line, the shared mismo.org icon
 (`<link rel="icon" type="image/png" sizes="48x48" href="https://resources.mismo.org/assets/favicon-48x48.png">`, CN-030);
 never a copy of the image in this repository and never an app-specific tab icon.

@@ -1224,7 +1224,7 @@ function renderHelp(app) {
   '<tr><td>Connections Map</td><td>Every hand-off above is written down in the MISMO Connections Map.</td></tr>' +
   '</tbody></table>' +
   '<h2>If Something’s Wrong</h2><p><b>System Health</b> shows whether saving, answering through links and reading answers are working, and when they last ran. Problems in the background (answering through links not switched on, answers that can’t be read, MISMO’s shared GitHub allowance used up) appear only there, as a Problem or Warning with since when and what fixes it, never as a pop-up on the pages you work in. If your own change hasn’t saved, it’s kept in your browser and tried again; the top bar says so, and if Huddle is busy for a few minutes it says when your change will save. It is never lost or undone.</p><p>Questions: Jonna Critchley.</p>' +
-  '<h2>For Whoever Maintains Huddle</h2><p>The developer guide is DEVELOPING.md in the GitMISMO/huddle repository: files, data shapes, relay routes, building, the sixteen automatic checks and publishing (GitHub publishes the site only after every check passes).</p>' +
+  '<h2>For Whoever Maintains Huddle</h2><p>The developer guide is DEVELOPING.md in the GitMISMO/huddle repository: files, data shapes, relay routes, building, the seventeen automatic checks (one scans every page for accessibility problems) and publishing (GitHub publishes the site only after every check passes).</p>' +
   '<p class="muted small">Version ' + esc(BUILD) + '</p></div>';
   app.appendChild(h);
 }

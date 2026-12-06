@@ -2,6 +2,7 @@
 
 Newest first.
 
+- 2026-12-06: Lighter gray text and the "If need be" color are a little darker (lighter in dark mode) so they are easier to read, and the answers grid on the answer page can be scrolled with the keyboard. Every upload now checks each page for accessibility problems.
 - 2026-11-30: Background problems now show on System Health instead of pop-ups. My Polls no longer carries a note about answering through links, and messages about your own saves no longer mention GitHub.
 - 2026-11-29: Saves wait out GitHub's hourly limit instead of failing. Huddle checks for new answers every 2 minutes (3 when the page isn't being used, never in a background tab) and re-reads polls every 15, so all MISMO apps stay under GitHub's shared limit.
 - 2026-11-26: Masthead matches the other MISMO tools.
