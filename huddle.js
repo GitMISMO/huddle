@@ -292,6 +292,34 @@ function flush() {
   return chain;
 }
 
+/* Page errors (huddle-errs): an error on someone's screen is saved to data/errors.json (no names, emails or poll titles: only
+   the message, the place in the code, the page and how often); the daily Storage Check in huddle-data lists the recent ones
+   in data/health-report.json, which the Failure Watcher reads. Never shown as a pop-up. Kept 7 days, 40 kinds at most. */
+var ERRS = { queue: {}, t: 0, sent: 0 };
+function errKey(s) { var h = 5381; for (var i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0; return 'e' + h.toString(36); }
+function noteError(msg, where) {
+  msg = String(msg || 'Unknown error').replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, '(email)').slice(0, 300); where = String(where || '').slice(0, 200);
+  var k = errKey(msg + '|' + where), q = ERRS.queue[k] || (ERRS.queue[k] = { message: msg, where: where, page: 'index', count: 0 });
+  q.count++; q.last = Date.now();
+  if (!ERRS.t && !PREVIEW) ERRS.t = setTimeout(sendErrors, 5000);
+}
+function sendErrors() {
+  ERRS.t = 0;
+  var q = ERRS.queue, keys = Object.keys(q); if (!keys.length) return;
+  if (!(RS() && RS().token()) || paused() || Date.now() - ERRS.sent < 60000) { ERRS.t = setTimeout(sendErrors, 60000); return; }
+  ERRS.sent = Date.now(); ERRS.queue = {};
+  call('/data/errors', 'GET').then(function (b) {
+    var cur = (b && b.data && b.data.errors) || {}, cut = Date.now() - 7 * 86400000, out = {};
+    Object.keys(cur).forEach(function (k) { if (cur[k] && cur[k].last > cut) out[k] = cur[k]; });
+    keys.forEach(function (k) { var o = out[k]; out[k] = o ? Object.assign(o, { count: (o.count || 0) + q[k].count, last: q[k].last }) : Object.assign(q[k], { first: q[k].last }); });
+    Object.keys(out).sort(function (a, b) { return out[b].last - out[a].last; }).slice(40).forEach(function (k) { delete out[k]; });
+    return call('/data/errors', 'PUT', { content: { errors: out }, sha: (b && b.sha) || null });
+  }, function (e) { if (e && e.status === 404) return call('/data/errors', 'PUT', { content: { errors: q }, sha: null }); throw e; })
+    .catch(function () { keys.forEach(function (k) { var o = ERRS.queue[k]; ERRS.queue[k] = o ? Object.assign(o, { count: o.count + q[k].count }) : q[k]; }); ERRS.t = setTimeout(sendErrors, 300000); });
+}
+window.addEventListener('error', function (ev) { noteError(ev.message, (ev.filename || '').split('/').pop() + ':' + (ev.lineno || 0)); });
+window.addEventListener('unhandledrejection', function (ev) { var r = ev.reason; if (r && r.status !== undefined) return; noteError(r && (r.message || r.code) || r, 'promise'); });
+
 /* ---------------- answers ---------------- */
 /* everyone who answered a poll: through a link, or typed in by the organizer; less anyone taken off */
 function everyone(p, withRemoved) {

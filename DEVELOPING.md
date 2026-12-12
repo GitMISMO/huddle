@@ -36,6 +36,7 @@ key `huddle` (entry in `GitMISMO.github.io/_internal/projects.json`), after the 
 | File | Written by | Shape |
 | --- | --- | --- |
 | `data/polls.json` | This page (`PUT /huddle/data/polls`) | `{docs:{<poll id>:{…}}}`, **members-only** |
+| `data/errors.json` | This page (`PUT /huddle/data/errors`, `noteError` in `huddle.js`) | `{errors:{<key>:{message, where, count, first, last}}}`: page errors, no names/emails, 7 days, 40 kinds. The daily Storage Check turns the last 24 hours into red problems in `data/health-report.json` (huddle-errs) |
 | `votes/votes.json` | Only the relay's answer route | `{docs:{<poll id>:{voters:{<voter id>:{…}}, updatedAt}}}` |
 
 **A poll** (`data/polls.json`): `id`, `members` (the organizer's sign-in email; the relay filters on it), `owner`,

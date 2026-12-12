@@ -2,6 +2,8 @@
 
 Newest first.
 
+- 2026-12-12: Errors on people's screens are now saved (message and place only, no names or emails) and listed in the daily health report, so the Failure Watcher sees them (huddle-errs).
+
 - 2026-12-06: System Health shows how full the polls and answers files are, and a daily Storage Check flags any file over 70% of the 1 MB a save can hold. Past days and today in the New Poll week grid are easier to read. The checks can now be run as if it were any date (CN-288).
 - 2026-12-06: Lighter gray text and the "If need be" color are a little darker (lighter in dark mode) so they are easier to read, and the answers grid on the answer page can be scrolled with the keyboard. Every upload now checks each page for accessibility problems.
 - 2026-11-30: Background problems now show on System Health instead of pop-ups. My Polls no longer carries a note about answering through links, and messages about your own saves no longer mention GitHub.
